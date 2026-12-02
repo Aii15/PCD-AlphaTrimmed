@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.py[cod]
+results/
+dataset/
+.DS_Store
+
+# GUI experiment outputs and uploaded local images
+outputs/
