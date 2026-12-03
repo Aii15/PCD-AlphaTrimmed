@@ -16,7 +16,7 @@ Perangkat lunak ini dirancang sebagai kerangka kerja pengujian (*benchmarking fr
 
 Berikut adalah contoh keluaran montase perbandingan visual (`comparison.jpg`) yang dihasilkan secara otomatis oleh sistem pada salah satu skenario pengujian derau campuran:
 
-![Perbandingan Visual Hasil Restorasi](comparison.jpg)
+![Perbandingan Visual Hasil Restorasi](comparison.png)
 
 ---
 
