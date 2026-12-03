@@ -1,113 +1,108 @@
-# Panduan Operasional, Eksperimen, dan Validasi Sistem
+# Panduan Operasional CLI, GUI, dan Diagram Diagnostik
 
-Dokumen ini menetapkan prosedur operasional standar (*Standard Operating Procedure*) untuk menjalankan eksperimen melalui antarmuka grafis (GUI) maupun antarmuka baris perintah (CLI), menginterpretasikan berkas keluaran, serta melaksanakan protokol pengujian sistem.
+Dokumen ini merupakan panduan teknis standar untuk menjalankan eksperimen melalui antarmuka baris perintah (*Command-Line Interface*), antarmuka grafis berbasis web (*Streamlit GUI*), serta memahami interpretasi keluaran dan diagram diagnostik dinamis.
 
 ---
 
-## 1. Antarmuka Grafis Berbasis Web (Streamlit GUI)
+## 1. Persiapan Dataset dan Protokol Uji
 
-Proyek ini menyediakan antarmuka grafis interaktif berbasis Streamlit yang terhubung langsung ke mesin orkestrasi `run_experiment` yang sama dengan CLI, sehingga menjamin konsistensi hasil dan meniadakan duplikasi kode algoritma.
+1. **Citra Referensi Bersih:** Siapkan satu atau beberapa citra RGB bersih sebagai *ground truth* (format `.png`, `.jpg`, `.bmp`, atau `.tiff`) di dalam direktori `dataset/`.
+2. **Normalisasi & Evaluasi:** Sistem mengonversi citra masukan ke ruang warna RGB dan menormalisasi intensitas ke interval $[0, 1]$. Seluruh metrik kualitas (SNR, PSNR, SSIM, MSE, MAE) dihitung menggunakan metode *full-reference* terhadap citra bersih tersebut.
+3. **Perbandingan Berpasangan (*Paired Comparison*):** Pada setiap pengulangan (*repeat*) dan kombinasi parameter, sistem membangkitkan **satu realisasi citra terkorupsi yang identik** untuk diproses oleh seluruh algoritma yang dipilih, menjamin objektivitas komparasi.
 
-Untuk meluncurkan antarmuka grafis dari direktori akar proyek, jalankan perintah:
+---
+
+## 2. Pengoperasian Antarmuka Baris Perintah (CLI)
+
+### 2.1 Daftar Algoritma (`--filters`)
+| Identifikator CLI | Nama Metode |
+| :--- | :--- |
+| `mean` | Arithmetic Mean Filter |
+| `median` | Median Filter |
+| `fixed_atmf` | Fixed Alpha-Trimmed Mean Filter |
+| `taguchi` | Taguchi Adaptive Filter (Filter II) |
+| `jaeckel` | Jaeckel Adaptive Filter (Filter III) |
+| `proposed` | Proposed Symmetry-Based Adaptive ATMF |
+
+### 2.2 Skenario Perintah Eksperimen per Model Derau
+
+1. **Derau Gaussian (Variasi $\sigma$):**
+   ```bash
+   python main.py --images dataset/peppers.png --noise gaussian --sigmas 0.02 0.05 0.10 0.15 --window-sizes 3 5 7 --repeats 5 --output results/gaussian
+   ```
+
+2. **Derau Salt-and-Pepper (Variasi Densitas $p$):**
+   ```bash
+   python main.py --images dataset/peppers.png --noise salt_pepper --densities 0.05 0.10 0.20 0.30 --window-sizes 3 5 7 --repeats 5 --output results/salt_pepper
+   ```
+
+3. **Derau Mixed Gaussian + Salt-and-Pepper (Kombinasi $\sigma \times p$):**
+   ```bash
+   python main.py --images dataset/peppers.png --noise mixed --sigmas 0.02 0.05 0.10 --densities 0.05 0.10 0.20 --window-sizes 3 5 7 --repeats 5 --output results/mixed
+   ```
+
+### 2.3 Parameter Konfigurasi Lanjutan
+* `--window-sizes`: Daftar ukuran jendela ganjil (misal: `3 5 7`).
+* `--alpha`: Fraksi pemangkasan per ekor untuk `fixed_atmf` (bawaan: `0.20`).
+* `--threshold`: Ambang toleransi simetri $T$ untuk `proposed` (bawaan: `0.5`).
+* `--jaeckel-alpha-min` / `--jaeckel-alpha-max`: Batas pencarian $\alpha$ pada Jaeckel (bawaan: `0.15` hingga `0.45`).
+* `--variance-mode`: Pilih `estimated` (estimasi buta berbasis MAD lokal, bawaan) atau `oracle` (peta varians analitis sintetis; laporkan secara terpisah).
+* `--seed`: Nilai *random seed* awal untuk reproduksibilitas eksperimen.
+* `--batch-rows`: Jumlah baris pemrosesan per *batch* untuk mengontrol penggunaan memori RAM.
+
+---
+
+## 3. Pengoperasian Antarmuka Grafis (Streamlit GUI)
+
+Jalankan aplikasi web interaktif dari direktori akar proyek:
 ```bash
 streamlit run app.py
 ```
 
-### Alur Kerja dan Fitur Analitis GUI:
-1. **Input Citra Referensi:** Unggah satu atau beberapa citra RGB bersih (*ground-truth*). Sistem akan membangkitkan derau sintetis dari citra referensi tersebut untuk mengukur kinerja restorasi secara terukur.
-2. **Konfigurasi Parameter Eksperimen:** Panel navigasi samping (*sidebar*) menyediakan pengaturan model gangguan dan parameter filter yang dilengkapi dengan panel informasi (*expander*) mengenai karakteristik matematis setiap derau. Pengaturan spesifik algoritma—seperti ambang batas $T$ (*Proposed*), rentang kandidat $\alpha$ (*Jaeckel*), serta ukuran sampel MAD dan mode varians (*Taguchi*)—ditampilkan secara kontekstual sesuai algoritma yang dipilih.
-3. **Visualisasi Dinamis Berbasis Data Aktual:**
-   * **Inspeksi Visual & Peta $\alpha$:** Menampilkan perbandingan berdampingan (*side-by-side*) antara citra referensi, citra terkorupsi, citra hasil restorasi, serta distribusi spasial nilai $\alpha$ yang dipilih oleh filter adaptif.
-   * **Grafik Kinerja Metrik:** Sistem secara otomatis menyesuaikan visualisasi berdasarkan variabel bebas yang diuji: kurva garis dengan bilah galat (*error bars* simpangan baku) untuk variasi satu parameter, *heatmap* dua dimensi untuk variasi simultan parameter $\sigma$ dan densitas impuls pada derau *Mixed*, atau diagram batang komparatif untuk pengujian parameter tunggal.
-   * **Analisis Permukaan Luminansi 3D & Histogram:** Membangkitkan visualisasi permukaan 3D pada kanal luminansi ($Y = 0.299R + 0.587G + 0.114B$), histogram distribusi intensitas, serta histogram residual langsung dari berkas citra hasil eksperimen. Tata letak legenda ditempatkan pada ruang kosong terdedikasi di bagian atas bingkai diagram guna mencegah tumpang tindih dengan kurva data.
-4. **Ekspor Data & Laporan:** Tabel evaluasi dan berkas CSV utama diformat menggunakan nomenklatur bahasa Indonesia yang deskriptif (misalnya `Rata-rata SNR (Pers. 16, dB)` dan `Waktu proses total (detik)`). Berkas CSV teknis dengan penamaan variabel internal juga disediakan secara terpisah untuk keperluan audit kode dan reproduksibilitas. Seluruh artefak keluaran GUI diarsipkan secara otomatis di bawah direktori `outputs/gui_runs/`.
+### Fitur Utama & Alur Kerja GUI
+1. **Konfigurasi Adaptif di *Sidebar*:**
+   * Unggah satu atau beberapa citra RGB bersih.
+   * Pilih model gangguan (**Gaussian**, **Salt-and-Pepper**, atau **Mixed**) dalam mode *Satu tingkat* maupun *Eksperimen bertingkat*.
+   * Parameter spesifik algoritma (seperti *Threshold T*, *Rentang Alpha Jaeckel*, dan *Mode Varians Taguchi*) ditampilkan secara kontekstual hanya ketika algoritma terkait dipilih. Penjelasan teknis tiap parameter tersedia melalui menu lipat (*expander*).
+2. **Akselerasi Numba & *Warm-Up*:**
+   * Jika pustaka `numba` terpasang dan *Proposed Filter* dijalankan pada citra beresolusi besar, aplikasi otomatis melakukan tahap *warm-up* kompilasi JIT sebelum eksekusi agar pengukuran waktu komputasi tetap akurat.
+3. **Inspeksi Visual & Unduhan Terstruktur:**
+   * Menampilkan perbandingan berdampingan antara citra asli, citra terkorupsi (`noisy.png`), dan citra terestorasi beserta peta distribusi $\alpha$.
+   * Tabel ringkasan dan berkas CSV utama menyajikan nama kolom berbahasa Indonesia yang mudah dibaca (misal: `Rata-rata SNR sesuai Pers. (16) (dB)`, `Waktu proses total (detik)`), sementara berkas CSV teknis dengan nama variabel internal tetap tersedia pada bagian unduhan teknis.
 
 ---
 
-## 2. Antarmuka Baris Perintah (CLI) untuk Eksperimen Sistematis
+## 4. Diagram Diagnostik Dinamis dari Eksperimen Aktual
 
-Untuk eksekusi eksperimen berskala besar (*batch processing*) yang otomatis dan terstruktur, gunakan skrip `main.py`.
+Modul `adaptive_atmf/actual_diagnostics.py` membangkitkan grafik analitis **langsung dari data run saat ini** (`metrics_raw.csv` dan berkas citra aktual pada folder kondisi), tanpa menjalankan simulasi ulang dengan parameter tetap.
 
-### A. Protokol Pengujian Enam Model Gangguan
+### 4.1 Diagram Performa Metrik (`results/actual_diagnostics/`)
+Aktifkan opsi **"Buat diagram berdasarkan hasil eksperimen ini"** pada *sidebar*. Sistem akan menampilkan seluruh metrik (**SNR Pers. 16, PSNR, SSIM, MSE, MAE, dan Runtime**) secara bersamaan:
+* **Kurva Tren (1 Parameter Bervariasi):** Menampilkan grafik garis dengan *error bar* berupa simpangan baku lintas pengulangan aktual.
+* **Peta Panas / *Heatmap* (Mixed Noise 2 Parameter Bervariasi):** Menampilkan matriks rata-rata kinerja pada grid $\sigma \times \text{density}$ untuk setiap algoritma.
+* **Diagram Batang (Kondisi Tunggal):** Menampilkan perbandingan langsung antar-algoritma apabila hanya satu titik intensitas derau yang diuji.
+* *Catatan:* Setiap citra dan ukuran jendela diplot secara terpisah untuk menjaga validitas analisis.
 
-* **1. Derau Gaussian:**
-  ```bash
-  python main.py --images dataset/peppers.png --noise gaussian --sigmas 0.02 0.05 0.10 0.15 --window-sizes 3 5 7 --repeats 5 --output results/gaussian
-  ```
-
-* **2. Derau Salt-and-Pepper:**
-  ```bash
-  python main.py --images dataset/peppers.png --noise salt_pepper --densities 0.05 0.10 0.20 0.30 --window-sizes 3 5 7 --repeats 5 --output results/salt_pepper
-  ```
-
-* **3. Derau Speckle:**
-  ```bash
-  python main.py --images dataset/peppers.png --noise speckle --sigmas 0.02 0.05 0.10 0.15 --window-sizes 3 5 7 --repeats 5 --output results/speckle
-  ```
-
-* **4. Derau Poisson** *(nilai puncak/peak yang lebih rendah mengindikasikan tingkat derau relatif yang lebih tinggi)*:
-  ```bash
-  python main.py --images dataset/peppers.png --noise poisson --poisson-peaks 10 20 40 80 --window-sizes 3 5 7 --repeats 5 --output results/poisson
-  ```
-
-* **5. Derau Uniform:**
-  ```bash
-  python main.py --images dataset/peppers.png --noise uniform --amplitudes 0.02 0.05 0.10 0.15 --window-sizes 3 5 7 --repeats 5 --output results/uniform
-  ```
-
-* **6. Derau Mixed (Kombinasi Gaussian + Salt-and-Pepper):**
-  ```bash
-  python main.py --images dataset/peppers.png --noise mixed --sigmas 0.02 0.05 0.10 --densities 0.05 0.10 0.20 --window-sizes 3 5 7 --repeats 5 --output results/mixed
-  ```
-
-### B. Eksekusi Multi-Citra dan Konfigurasi Lanjutan
-
-* **Evaluasi Himpunan Citra Uji Sekaligus:**
-  ```bash
-  python main.py --images dataset/peppers.png dataset/baboon.png dataset/lena.png --noise gaussian --sigmas 0.05 0.10 --window-sizes 5 --repeats 5 --output results/multi_image
-  ```
-
-* **Konfigurasi Mode Estimasi Varians Filter Taguchi:**
-  Gunakan argumen `--variance-mode` untuk menentukan sumber informasi varians derau bagi estimator Taguchi:
-  * `--variance-mode estimated` *(Bawaan / Default)*: Mengestimasi varians global secara terpisah untuk kanal R, G, dan B menggunakan median dari estimasi *scaled-MAD* lokal sesuai Persamaan (15) pada literatur rujukan (Öten & de Figueiredo, 2004). Metode ini mengasumsikan bahwa sebagian besar jendela sampel bersifat konstan secara lokal; tekstur kompleks dan tepi tajam dapat menimbulkan bias estimasi.
-  * `--variance-mode oracle`: Menggunakan peta varians kondisional analitik yang dihitung langsung dari citra referensi bersih dan parameter model gangguan. Mode ini merupakan **eksperimen teoretis (*oracle*)** untuk mengukur batas atas kinerja algoritma dan tidak merepresentasikan metode restorasi buta pada citra nyata.
-
-  Contoh eksekusi mode *oracle*:
-  ```bash
-  python main.py --images dataset/peppers.png --noise gaussian --sigmas 0.05 --variance-mode oracle --output results/taguchi_oracle
-  ```
+### 4.2 Diagram Permukaan 3-D & Histogram Aktual
+Dengan memilih folder kondisi pada panel perbandingan citra di GUI, sistem mengekstrak proyeksi luminansi ($Y = 0.299R + 0.587G + 0.114B$) dari `original.png`, `noisy.png`, dan citra terestorasi untuk menghasilkan:
+1. **Permukaan 3-D Luminansi:** Visualisasi topografi intensitas spasial (di-*downsample* maksimal 48 sampel per sisi khusus untuk kelancaran *rendering* grafis; pemrosesan filter tetap menggunakan resolusi penuh).
+2. **Histogram Intensitas Luminansi:** Distribusi tingkat keabuan citra asli, terkorupsi, dan hasil restorasi.
+3. **Histogram Residual:** Menampilkan sebaran gangguan aktual (`Noisy − Original`) serta error rekonstruksi masing-masing filter (`Restored − Original`) dengan legenda yang ditempatkan di area kosong di atas kurva agar tidak menutupi data.
 
 ---
 
-## 3. Struktur Artefak Keluaran (*Output Artifacts*)
+## 5. Struktur Berkas Keluaran (*Output*)
 
-Setiap sesi eksekusi menghasilkan hierarki berkas terstruktur di dalam direktori tujuan (`--output`):
+Seluruh keluaran GUI tersimpan di bawah `outputs/gui_runs/run_YYYYMMDD_HHMMSS/results/` (atau direktori `--output` pada CLI):
 
-### A. Direktori Akar Eksperimen
-* `metrics_raw.csv`: Catatan pengukuran lengkap untuk setiap filter dan setiap pengulangan (*repeat*), mencakup seluruh metrik kualitas citra, waktu eksekusi pemfilteran, waktu estimasi varians, serta *random seed* yang digunakan.
-* `metrics_summary.csv`: Agregasi statistik yang memuat nilai rerata (*mean*) dan simpangan baku (*standard deviation*) untuk setiap kombinasi kondisi pengujian.
-* `run_manifest.json`: Berkas manifes konfigurasi sistem lengkap untuk menjamin ketertelusuran (*traceability*) dan reproduksibilitas eksperimen.
-* Grafik kurva evaluasi PSNR terhadap variasi parameter gangguan (dihasilkan secara otomatis apabila terdapat lebih dari satu tingkat parameter derau).
-
-### B. Sub-direktori Kondisi Spesifik (Citra / Tingkat Derau / Ukuran Jendela)
-* `original.png` dan `noisy.png`: Citra bersih referensi dan realisasi citra terkorupsi pada pengulangan pertama.
-* `<nama_filter>.png`: Citra hasil restorasi untuk masing-masing estimator yang dievaluasi.
-* `<nama_filter>_alpha.png`: Representasi visual peta nilai $\alpha$ lokal (dirata-ratakan lintas kanal RGB untuk keperluan visualisasi).
-* `comparison.png`: Montase perbandingan visual terpadu yang menyandingkan citra referensi, citra berderau, dan seluruh hasil restorasi metode.
-* `condition.json`: Metadata parameter spesifik dan *random seed* untuk kondisi pengujian terkait.
-
----
-
-## 4. Prinsip Reproduksibilitas dan Protokol Validasi
-
-### Keadilan Komparasi (*Experimental Fairness*)
-Pada setiap siklus pengulangan (*repeat*), mesin eksperimen membangkitkan satu realisasi derau menggunakan *random seed* yang tercatat. Seluruh algoritma yang dipilih memproses **realisasi citra berderau yang identik** sebelum sistem membangkitkan realisasi untuk pengulangan berikutnya. Untuk menjaga validitas ilmiah, gunakan himpunan citra uji dan konfigurasi parameter yang seragam bagi seluruh metode tanpa melakukan penyetelan parameter (*hyperparameter tuning*) yang bias terhadap data uji tertentu.
-
-### Pengujian Integritas Perangkat Lunak (*Unit Testing*)
-Jalankan rangkaian pengujian unit otomatis dari direktori akar proyek untuk memverifikasi validitas pembangkitan derau, konsistensi dimensi tensor RGB, serta akurasi komputasi metrik:
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-*(Catatan Validasi: Keberhasilan eksekusi pengujian unit menjamin kebenaran teknis implementasi perangkat lunak, namun tetap harus dilengkapi dengan verifikasi perhitungan analitik manual dan tinjauan asumsi statistik pada laporan penelitian).*
+* **Pada Direktori Akar Eksperimen:**
+  * `metrics_raw.csv`: Catatan metrik mentah per filter dan per pengulangan (mencakup waktu eksekusi filter dan waktu estimasi varians).
+  * `metrics_summary.csv`: Statistik rata-rata dan simpangan baku per kondisi pengujian.
+  * `run_manifest.json`: Rekaman lengkap konfigurasi parameter dan spesifikasi lingkungan eksekusi.
+  * `actual_diagnostics/`: Kumpulan grafik performa metrik lintas kondisi.
+* **Pada Setiap Sub-Folder Kondisi (`<citra>/<noise>/<parameter>/w<ukuran>/`):**
+  * `original.png`, `noisy.png`, dan `<nama_filter>.png`
+  * `<nama_filter>_alpha_map.png`: Visualisasi spasial nilai $\alpha$ lokal (dirata-ratakan antar kanal RGB).
+  * `comparison.png`: Montase gabungan seluruh citra hasil restorasi.
+  * `color_luminance_histogram.png`, `surface_3d_*.png`, dan `residual_histogram_*.png`
+  * `condition.json`: Metadata parameter spesifik dan *random seed* kondisi tersebut.
