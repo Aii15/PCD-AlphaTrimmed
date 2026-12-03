@@ -1,0 +1,74 @@
+"""Tests for readable GUI table and condition labels."""
+import sys
+import types
+import unittest
+from pathlib import Path
+
+import pandas as pd
+
+# The GUI module imports Streamlit, but these tests exercise pure formatting
+# helpers only; no Streamlit server or UI runtime is required.
+sys.modules.setdefault("streamlit", types.ModuleType("streamlit"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from app import make_friendly_table, describe_condition_path, NOISE_DESCRIPTIONS
+
+
+class FriendlyLabelTests(unittest.TestCase):
+    def test_metric_and_summary_columns_are_human_readable(self):
+        frame = pd.DataFrame({
+            "filter": ["proposed"],
+            "SNR_dB_mean": [24.2],
+            "SNR_dB_std": [0.04],
+            "PSNR_dB_mean": [33.1],
+            "runtime_seconds_mean": [0.12],
+        })
+        shown = make_friendly_table(frame)
+        self.assertIn("Algoritma", shown.columns)
+        self.assertIn("Rata-rata SNR (Pers. 16, dB)", shown.columns)
+        self.assertIn("Simpangan baku SNR (Pers. 16, dB)", shown.columns)
+        self.assertEqual(shown.loc[0, "Algoritma"], "Proposed Adaptive ATMF")
+
+    def test_noise_and_seed_columns_are_human_readable(self):
+        frame = pd.DataFrame({
+            "noise_model": ["salt_pepper"],
+            "density": [0.1],
+            "seed": [2026],
+            "variance_mode": ["estimated"],
+        })
+        shown = make_friendly_table(frame)
+        self.assertEqual(shown.loc[0, "Model gangguan"], "Salt-and-Pepper")
+        self.assertEqual(shown.loc[0, "Metode estimasi varians Taguchi"], "Estimasi robust MAD")
+        self.assertIn("Densitas impuls (p)", shown.columns)
+
+
+    def test_every_noise_model_has_an_explanation_for_accordion(self):
+        self.assertEqual(set(NOISE_DESCRIPTIONS), {
+            "gaussian", "salt_pepper", "speckle", "poisson", "uniform", "mixed"
+        })
+        self.assertTrue(all(isinstance(text, str) and len(text) > 40
+                            for text in NOISE_DESCRIPTIONS.values()))
+
+    def test_gui_uses_collapsible_explanations_for_noise_and_filter_parameters(self):
+        app_source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+        self.assertIn('with st.expander(f"Penjelasan: {noise_label}"', app_source)
+        for title in (
+            "Penjelasan: ukuran jendela",
+            "Penjelasan: alpha Fixed ATMF",
+            "Penjelasan: threshold T Proposed",
+            "Penjelasan: rentang alpha Jaeckel",
+            "Penjelasan: metode estimasi varians Taguchi",
+            "Penjelasan: jumlah sampel MAD",
+        ):
+            with self.subTest(title=title):
+                self.assertIn(f'with st.expander("{title}"', app_source)
+
+    def test_condition_path_is_descriptive(self):
+        label = describe_condition_path(Path("peppers/gaussian/sigma-0.03/window_5"))
+        self.assertIn("peppers", label)
+        self.assertIn("Gaussian", label)
+        self.assertIn("Simpangan baku derau: 0.03", label)
+        self.assertIn("Jendela 5×5", label)
+
+
+if __name__ == "__main__":
+    unittest.main()
