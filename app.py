@@ -29,9 +29,6 @@ OUTPUT_ROOT = PROJECT_ROOT / "outputs" / "gui_runs"
 NOISE_LABELS = {
     "Gaussian": "gaussian",
     "Salt-and-Pepper": "salt_pepper",
-    "Speckle": "speckle",
-    "Poisson": "poisson",
-    "Uniform": "uniform",
     "Mixed Gaussian + Salt-and-Pepper": "mixed",
 }
 FILTER_LABELS = {
@@ -62,19 +59,6 @@ NOISE_DESCRIPTIONS = {
         "Parameter densitas (p) menyatakan proporsi total piksel yang diganti; masing-masing jenis "
         "impuls mendapat peluang sekitar p/2."
     ),
-    "speckle": (
-        "Derau multiplikatif: citra dikalikan dengan faktor gangguan acak, sehingga besarnya "
-        "gangguan bergantung pada intensitas piksel. Parameter sigma mengatur simpangan baku "
-        "komponen acaknya."
-    ),
-    "poisson": (
-        "Derau pencacahan (shot noise) yang mengikuti distribusi Poisson. Parameter tingkat puncak "
-        "menentukan skala hitungan; semakin kecil nilainya, semakin kuat derau relatifnya."
-    ),
-    "uniform": (
-        "Derau aditif dengan nilai acak seragam pada interval −a sampai +a. Parameter amplitudo (a) "
-        "menentukan batas gangguan; varians teoritisnya a²/3 sebelum clipping."
-    ),
     "mixed": (
         "Kombinasi derau Gaussian aditif dan Salt-and-Pepper impulsif. Gaussian ditambahkan terlebih "
         "dahulu, lalu sebagian piksel diganti menjadi 0 atau 1. Dua parameter utamanya adalah sigma "
@@ -85,9 +69,6 @@ NOISE_DESCRIPTIONS = {
 NOISE_DISPLAY_LABELS = {
     "gaussian": "Gaussian",
     "salt_pepper": "Salt-and-Pepper",
-    "speckle": "Speckle",
-    "poisson": "Poisson",
-    "uniform": "Uniform",
     "mixed": "Gaussian + Salt-and-Pepper (campuran)",
 }
 
@@ -98,8 +79,6 @@ COLUMN_LABELS = {
     "noise_model": "Model gangguan",
     "sigma": "Simpangan baku derau (σ)",
     "density": "Densitas impuls (p)",
-    "amplitude": "Amplitudo derau (a)",
-    "poisson_peak": "Tingkat puncak Poisson",
     "window_size": "Ukuran jendela (piksel)",
     "repeat": "Pengulangan ke-",
     "seed": "Kunci pembangkit acak (seed)",
@@ -182,8 +161,6 @@ def describe_condition_path(relative_path: Path) -> str:
     parameter_names = {
         "sigma": "Simpangan baku derau",
         "density": "Densitas impuls",
-        "amplitude": "Amplitudo derau",
-        "poisson_peak": "Tingkat puncak Poisson",
     }
     for match in re.finditer(r"([A-Za-z_]+)-([-+]?(?:\d+(?:\.\d*)?|\.\d+))", parameter_key):
         key, value = match.group(1), match.group(2)
@@ -235,65 +212,37 @@ def make_zip(folder: Path, zip_path: Path) -> Path:
 
 
 def noise_controls(noise_label: str, mode: str) -> dict:
-    """Show parameter controls and return lists expected by run_experiment."""
+    """Show controls for the three supported noise models."""
     noise = NOISE_LABELS[noise_label]
     sweep = mode == "Eksperimen bertingkat"
-    params = {
-        "sigmas": [0.05],
-        "densities": [0.10],
-        "amplitudes": [0.05],
-        "poisson_peaks": [30.0],
-    }
+    params = {"sigmas": [0.05], "densities": [0.10]}
 
-    if noise in ("gaussian", "speckle", "mixed"):
+    if noise in ("gaussian", "mixed"):
         if sweep:
             params["sigmas"] = parse_float_list(
-                st.text_input("Daftar simpangan baku derau (sigma)", "0.02, 0.05, 0.10, 0.15"), "Sigma"
+                st.text_input("Daftar simpangan baku derau Gaussian (σ)", "0.02, 0.05, 0.10, 0.15"),
+                "Sigma Gaussian",
             )
         else:
             params["sigmas"] = [float(st.slider(
-                "Simpangan baku derau (sigma)", 0.0, 0.30, 0.05, 0.01,
-                help="Mengatur besar simpangan baku gangguan Gaussian atau Speckle. Nilai lebih besar umumnya menghasilkan gangguan lebih kuat."
+                "Simpangan baku derau Gaussian (σ)", 0.0, 0.30, 0.05, 0.01,
+                help="Mengatur simpangan baku noise Gaussian. Varians teoritis sebelum clipping adalah σ²."
             ))]
 
     if noise in ("salt_pepper", "mixed"):
         if sweep:
             params["densities"] = parse_float_list(
-                st.text_input("Daftar densitas piksel impuls (p)", "0.05, 0.10, 0.20, 0.30"), "Densitas impuls"
+                st.text_input("Daftar densitas piksel impuls (p)", "0.05, 0.10, 0.20, 0.30"),
+                "Densitas impuls",
             )
         else:
             params["densities"] = [float(st.slider(
                 "Densitas piksel impuls (p)", 0.0, 0.50, 0.10, 0.01,
-                help="Proporsi piksel yang diganti menjadi hitam atau putih. Densitas 0,10 berarti sekitar 10% piksel terkena impuls."
+                help="Proporsi total piksel yang diganti menjadi hitam atau putih; masing-masing jenis impuls memiliki peluang p/2."
             ))]
 
-    if noise == "uniform":
-        if sweep:
-            params["amplitudes"] = parse_float_list(
-                st.text_input("Daftar amplitudo derau Uniform (a)", "0.02, 0.05, 0.10, 0.15"), "Amplitudo"
-            )
-        else:
-            params["amplitudes"] = [float(st.slider(
-                "Amplitudo derau Uniform (a)", 0.0, 0.30, 0.05, 0.01,
-                help="Batas atas dan bawah gangguan seragam U(−a, +a). Amplitudo lebih besar berarti rentang gangguan lebih lebar."
-            ))]
-
-    if noise == "poisson":
-        if sweep:
-            params["poisson_peaks"] = parse_float_list(
-                st.text_input("Daftar tingkat puncak Poisson", "10, 20, 40, 80"), "Tingkat puncak Poisson"
-            )
-        else:
-            params["poisson_peaks"] = [float(st.number_input(
-                "Tingkat puncak Poisson", min_value=1.0, max_value=1000.0,
-                value=30.0, step=1.0,
-                help="Skala tingkat pencacahan untuk membangkitkan shot noise. Nilai lebih kecil menghasilkan derau relatif lebih kuat."
-            ))]
-
-    if any(x > 1 for x in params["densities"]):
+    if any(value > 1 for value in params["densities"]):
         raise ValueError("Densitas impuls harus berada pada rentang 0 sampai 1.")
-    if any(x <= 0 for x in params["poisson_peaks"]):
-        raise ValueError("Semua tingkat puncak Poisson harus lebih besar dari 0.")
     return params
 
 
@@ -697,14 +646,10 @@ def main() -> None:
     if noise_params is not None:
         conditions_count = 1
         noise = NOISE_LABELS[noise_label]
-        if noise in ("gaussian", "speckle"):
+        if noise == "gaussian":
             conditions_count = len(noise_params["sigmas"])
         elif noise == "salt_pepper":
             conditions_count = len(noise_params["densities"])
-        elif noise == "uniform":
-            conditions_count = len(noise_params["amplitudes"])
-        elif noise == "poisson":
-            conditions_count = len(noise_params["poisson_peaks"])
         elif noise == "mixed":
             conditions_count = len(noise_params["sigmas"]) * len(noise_params["densities"])
         total_runs = (len(uploads or []) * conditions_count * len(window_sizes)
@@ -758,8 +703,6 @@ def main() -> None:
                 repeats=int(repeats),
                 sigmas=noise_params["sigmas"],
                 densities=noise_params["densities"],
-                amplitudes=noise_params["amplitudes"],
-                poisson_peaks=noise_params["poisson_peaks"],
                 alpha=float(alpha),
                 threshold=float(threshold),
                 jaeckel_alpha_min=float(jaeckel_min),

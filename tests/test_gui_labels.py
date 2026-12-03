@@ -41,9 +41,9 @@ class FriendlyLabelTests(unittest.TestCase):
         self.assertIn("Densitas impuls (p)", shown.columns)
 
 
-    def test_every_noise_model_has_an_explanation_for_accordion(self):
+    def test_every_supported_noise_model_has_an_explanation_for_accordion(self):
         self.assertEqual(set(NOISE_DESCRIPTIONS), {
-            "gaussian", "salt_pepper", "speckle", "poisson", "uniform", "mixed"
+            "gaussian", "salt_pepper", "mixed"
         })
         self.assertTrue(all(isinstance(text, str) and len(text) > 40
                             for text in NOISE_DESCRIPTIONS.values()))
@@ -72,3 +72,21 @@ class FriendlyLabelTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemovedNoiseCleanupTests(unittest.TestCase):
+    def test_gui_and_cli_expose_only_three_noise_models(self):
+        project = Path(__file__).resolve().parents[1]
+        gui_source = (project / "app.py").read_text(encoding="utf-8")
+        cli_source = (project / "main.py").read_text(encoding="utf-8")
+        self.assertNotIn('"Speckle": "speckle"', gui_source)
+        self.assertNotIn('"Poisson": "poisson"', gui_source)
+        self.assertNotIn('"Uniform": "uniform"', gui_source)
+        self.assertNotIn('"speckle"', cli_source)
+        self.assertNotIn('"poisson"', cli_source)
+        self.assertNotIn('"uniform"', cli_source)
+
+    def test_parameter_controls_do_not_reference_removed_models(self):
+        source = (Path(__file__).resolve().parents[1] / "app.py").read_text(encoding="utf-8")
+        for removed in ("speckle", "poisson", "uniform", "poisson_peaks", "amplitudes"):
+            self.assertNotIn(removed, source.lower())

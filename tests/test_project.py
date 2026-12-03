@@ -20,16 +20,19 @@ class NoiseModelTests(unittest.TestCase):
     def test_known_noise_variance_formulas(self):
         gaussian = generate_noise(self.image, NoiseConfig("gaussian", sigma=0.2),
                                   np.random.default_rng(1))
-        uniform = generate_noise(self.image, NoiseConfig("uniform", amplitude=0.3),
-                                 np.random.default_rng(2))
-        poisson = generate_noise(self.image, NoiseConfig("poisson", poisson_peak=20),
-                                 np.random.default_rng(3))
-        speckle = generate_noise(self.image, NoiseConfig("speckle", sigma=0.1),
-                                 np.random.default_rng(4))
+        salt_pepper = generate_noise(self.image, NoiseConfig("salt_pepper", density=0.1),
+                                     np.random.default_rng(2))
+        mixed = generate_noise(self.image, NoiseConfig("mixed", sigma=0.2, density=0.1),
+                               np.random.default_rng(3))
         self.assertTrue(np.allclose(gaussian.variance_map, 0.2 ** 2))
-        self.assertTrue(np.allclose(uniform.variance_map, 0.3 ** 2 / 3.0))
-        self.assertTrue(np.allclose(poisson.variance_map, 0.4 / 20.0))
-        self.assertTrue(np.allclose(speckle.variance_map, (0.4 ** 2) * (0.1 ** 2)))
+        self.assertTrue(np.all(salt_pepper.variance_map >= 0))
+        self.assertTrue(np.all(mixed.variance_map >= 0))
+
+    def test_removed_noise_models_are_rejected(self):
+        for removed in ("speckle", "poisson", "uniform"):
+            with self.subTest(model=removed):
+                with self.assertRaises(ValueError):
+                    NoiseConfig(removed).validate()
 
     def test_vectorized_mad_estimator_matches_scalar_reference(self):
         channel = np.random.default_rng(77).uniform(0.0, 1.0, (18, 21)).astype(np.float32)
@@ -50,13 +53,10 @@ class NoiseModelTests(unittest.TestCase):
         expected = float(np.median(local_scales) ** 2)
         self.assertAlmostEqual(actual, expected, places=12)
 
-    def test_all_noise_models_return_valid_images_and_variances(self):
+    def test_all_supported_noise_models_return_valid_images_and_variances(self):
         configs = [
             NoiseConfig("gaussian", sigma=0.05),
             NoiseConfig("salt_pepper", density=0.1),
-            NoiseConfig("speckle", sigma=0.1),
-            NoiseConfig("poisson", poisson_peak=30),
-            NoiseConfig("uniform", amplitude=0.1),
             NoiseConfig("mixed", sigma=0.05, density=0.1),
         ]
         for i, config in enumerate(configs):
@@ -67,6 +67,25 @@ class NoiseModelTests(unittest.TestCase):
                 self.assertTrue(np.isfinite(result.image).all())
                 self.assertTrue((result.image >= 0).all() and (result.image <= 1).all())
                 self.assertTrue((result.variance_map >= 0).all())
+
+
+class ExperimentConfigurationTests(unittest.TestCase):
+    def test_only_three_noise_models_generate_conditions(self):
+        from adaptive_atmf.experiment import build_conditions
+        self.assertEqual(build_conditions("gaussian", [0.02, 0.05], [0.1]),
+                         [{"sigma": 0.02}, {"sigma": 0.05}])
+        self.assertEqual(build_conditions("salt_pepper", [0.02], [0.1, 0.2]),
+                         [{"density": 0.1}, {"density": 0.2}])
+        self.assertEqual(build_conditions("mixed", [0.02, 0.05], [0.1, 0.2]), [
+            {"sigma": 0.02, "density": 0.1},
+            {"sigma": 0.02, "density": 0.2},
+            {"sigma": 0.05, "density": 0.1},
+            {"sigma": 0.05, "density": 0.2},
+        ])
+        for removed in ("speckle", "poisson", "uniform"):
+            with self.subTest(model=removed):
+                with self.assertRaises(ValueError):
+                    build_conditions(removed, [0.05], [0.1])
 
 
 class FilterTests(unittest.TestCase):

@@ -39,10 +39,7 @@ FILTER_LABELS = {
 }
 PARAMETER_INFO = {
     "gaussian": ("sigma", "Simpangan baku derau Gaussian (σ)"),
-    "speckle": ("sigma", "Simpangan baku derau Speckle (σ)"),
     "salt_pepper": ("density", "Densitas impuls Salt-and-Pepper (p)"),
-    "uniform": ("amplitude", "Amplitudo derau Uniform (a)"),
-    "poisson": ("poisson_peak", "Tingkat puncak Poisson (P) — semakin kecil, derau relatif semakin kuat"),
 }
 METRIC_LABELS = {
     "SNR_dB": "Rasio sinyal terhadap galat (SNR), Persamaan (16) paper (dB)",
@@ -73,8 +70,6 @@ METRIC_FILE_LABELS = {
 PARAMETER_FILE_LABELS = {
     "sigma": "simpangan_baku_derau",
     "density": "densitas_impuls",
-    "amplitude": "amplitudo_derau",
-    "poisson_peak": "tingkat_puncak_poisson",
 }
 
 

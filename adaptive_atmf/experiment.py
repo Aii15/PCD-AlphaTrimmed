@@ -23,19 +23,18 @@ def _slug(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("_")
 
 
-def build_conditions(noise: str, sigmas: list[float], densities: list[float],
-                     amplitudes: list[float], poisson_peaks: list[float]) -> list[dict[str, float]]:
-    if noise in ("gaussian", "speckle"):
+def build_conditions(noise: str, sigmas: list[float], densities: list[float]) -> list[dict[str, float]]:
+    """Build parameter conditions for Gaussian, Salt-and-Pepper, or Mixed noise."""
+    if noise == "gaussian":
         return [{"sigma": value} for value in sigmas]
-    if noise == "uniform":
-        return [{"amplitude": value} for value in amplitudes]
     if noise == "salt_pepper":
         return [{"density": value} for value in densities]
-    if noise == "poisson":
-        return [{"poisson_peak": value} for value in poisson_peaks]
     if noise == "mixed":
-        return [{"sigma": s, "density": d} for s in sigmas for d in densities]
-    raise ValueError(f"Unknown noise model: {noise}")
+        return [{"sigma": sigma, "density": density}
+                for sigma in sigmas for density in densities]
+    raise ValueError(
+        f"Unknown noise model: {noise}. Supported models: gaussian, salt_pepper, mixed"
+    )
 
 
 def _condition_config(noise: str, parameters: dict[str, float]) -> NoiseConfig:
@@ -51,8 +50,6 @@ def run_experiment(
     repeats: int,
     sigmas: list[float],
     densities: list[float],
-    amplitudes: list[float],
-    poisson_peaks: list[float],
     alpha: float = 0.20,
     threshold: float = 0.5,
     jaeckel_alpha_min: float = 0.15,
@@ -85,7 +82,7 @@ def run_experiment(
 
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
-    conditions = build_conditions(noise, sigmas, densities, amplitudes, poisson_peaks)
+    conditions = build_conditions(noise, sigmas, densities)
     rows: list[dict[str, Any]] = []
     total_jobs = len(image_paths) * len(conditions) * len(window_sizes) * repeats * len(filters)
     completed_jobs = 0
@@ -205,8 +202,8 @@ def run_experiment(
     raw_path = root / "metrics_raw.csv"
     raw.to_csv(raw_path, index=False)
 
-    grouping = [c for c in ["image", "noise_model", "sigma", "density", "amplitude",
-                             "poisson_peak", "window_size", "filter", "variance_mode"]
+    grouping = [c for c in ["image", "noise_model", "sigma", "density",
+                             "window_size", "filter", "variance_mode"]
                 if c in raw.columns]
     metric_columns = ["MSE", "MAE", "PSNR_dB", "SNR_dB", "SSIM", "runtime_seconds",
                       "filter_runtime_seconds", "variance_estimation_seconds"]
@@ -218,7 +215,7 @@ def run_experiment(
     summary.to_csv(summary_path, index=False)
 
     # Create simple metric plots when one noise parameter varies.
-    for parameter in ("sigma", "density", "amplitude", "poisson_peak", "window_size"):
+    for parameter in ("sigma", "density", "window_size"):
         if parameter in raw.columns and raw[parameter].notna().any() and raw[parameter].nunique() > 1:
             grouped = raw.groupby([parameter, "filter"], dropna=False)[metric_columns].mean().reset_index()
             grouped = grouped.rename(columns={"PSNR_dB": "PSNR_dB_mean"})

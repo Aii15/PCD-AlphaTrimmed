@@ -9,25 +9,21 @@ from adaptive_atmf.processing import FILTER_NAMES
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=("Benchmark adaptive alpha-trimmed mean filters on RGB images "
-                     "under several synthetic noise models.")
+                     "under three synthetic noise models.")
     )
     parser.add_argument("--images", nargs="+", required=True,
                         help="One or more clean RGB image paths.")
     parser.add_argument("--noise", required=True,
-                        choices=["gaussian", "salt_pepper", "speckle", "poisson", "uniform", "mixed"])
+                        choices=["gaussian", "salt_pepper", "mixed"])
     parser.add_argument("--output", default="results", help="Output directory.")
     parser.add_argument("--filters", nargs="+", default=list(FILTER_NAMES), choices=list(FILTER_NAMES))
     parser.add_argument("--window-sizes", nargs="+", type=int, default=[5])
     parser.add_argument("--repeats", type=int, default=3,
                         help="Independent noise realizations per condition.")
     parser.add_argument("--sigmas", nargs="+", type=float, default=[0.02, 0.05, 0.10, 0.15],
-                        help="Gaussian/speckle sigma levels; used in mixed noise too.")
+                        help="Gaussian sigma levels; used in mixed noise too.")
     parser.add_argument("--densities", nargs="+", type=float, default=[0.05, 0.10, 0.20, 0.30],
                         help="Total salt-and-pepper impulse density levels.")
-    parser.add_argument("--amplitudes", nargs="+", type=float, default=[0.02, 0.05, 0.10, 0.15],
-                        help="Uniform-noise amplitudes.")
-    parser.add_argument("--poisson-peaks", nargs="+", type=float, default=[10, 20, 40, 80],
-                        help="Poisson peak/count levels; lower peak means stronger noise.")
     parser.add_argument("--alpha", type=float, default=0.20,
                         help="Fixed alpha for the non-adaptive ATMF baseline.")
     parser.add_argument("--threshold", type=float, default=0.5,
@@ -56,8 +52,6 @@ def main() -> None:
         repeats=args.repeats,
         sigmas=args.sigmas,
         densities=args.densities,
-        amplitudes=args.amplitudes,
-        poisson_peaks=args.poisson_peaks,
         alpha=args.alpha,
         threshold=args.threshold,
         jaeckel_alpha_min=args.jaeckel_alpha_min,

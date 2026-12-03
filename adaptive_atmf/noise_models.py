@@ -1,8 +1,9 @@
 """Synthetic noise models for controlled RGB image-restoration experiments.
 
-All images use float32 RGB values in [0, 1]. Variance maps describe the
-conditional, pre-clipping variance of the additive corruption. Clipping is a
-nonlinear operation and changes the exact distribution near 0 and 1.
+Supported models are Gaussian, Salt-and-Pepper, and Mixed Gaussian +
+Salt-and-Pepper. Images are float32 RGB in [0, 1]. Variance maps describe the
+conditional, pre-clipping variance; clipping changes the distribution near
+intensity boundaries.
 """
 from __future__ import annotations
 
@@ -11,29 +12,27 @@ from typing import Any, Dict, Literal
 
 import numpy as np
 
-NoiseName = Literal["gaussian", "salt_pepper", "speckle", "poisson", "uniform", "mixed"]
+NoiseName = Literal["gaussian", "salt_pepper", "mixed"]
 
 
 @dataclass(frozen=True)
 class NoiseConfig:
+    """Configuration for one of the three supported synthetic noise models."""
     name: NoiseName
-    sigma: float = 0.05          # Gaussian / speckle standard deviation
-    density: float = 0.05        # total probability of salt OR pepper impulse
-    amplitude: float = 0.05      # U(-amplitude, amplitude)
-    poisson_peak: float = 30.0   # expected count for intensity 1
+    sigma: float = 0.05
+    density: float = 0.05
     clip: bool = True
 
     def validate(self) -> None:
-        if self.name not in {"gaussian", "salt_pepper", "speckle", "poisson", "uniform", "mixed"}:
-            raise ValueError(f"Unsupported noise model: {self.name}")
+        supported = {"gaussian", "salt_pepper", "mixed"}
+        if self.name not in supported:
+            raise ValueError(
+                f"Unsupported noise model: {self.name}. Supported models: {sorted(supported)}"
+            )
         if self.sigma < 0:
             raise ValueError("sigma must be >= 0")
         if not 0 <= self.density <= 1:
             raise ValueError("density must be in [0, 1]")
-        if self.amplitude < 0:
-            raise ValueError("amplitude must be >= 0")
-        if self.poisson_peak <= 0:
-            raise ValueError("poisson_peak must be > 0")
 
 
 @dataclass
@@ -54,23 +53,42 @@ def _validate_rgb(image: np.ndarray) -> np.ndarray:
     return arr
 
 
+def _apply_impulses(image: np.ndarray, density: float,
+                    rng: np.random.Generator) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Replace whole RGB pixels using one shared spatial impulse mask."""
+    h, w, _ = image.shape
+    mask = rng.random((h, w))
+    pepper = mask < density / 2.0
+    salt = (mask >= density / 2.0) & (mask < density)
+    result = image.copy()
+    result[pepper, :] = 0.0
+    result[salt, :] = 1.0
+    return result, pepper, salt
+
+
+def _impulse_error_variance(clean: np.ndarray, density: float) -> np.ndarray:
+    """Conditional variance of additive error for black/white replacement."""
+    p = density
+    mean_error = p * (0.5 - clean)
+    second_moment = (p / 2.0) * (clean ** 2 + (1.0 - clean) ** 2)
+    return np.maximum(second_moment - mean_error ** 2, 0.0)
+
+
 def generate_noise(image: np.ndarray, config: NoiseConfig,
                    rng: np.random.Generator) -> NoiseResult:
-    """Corrupt an RGB image and return noise metadata and conditional variance.
+    """Corrupt RGB input and return its pre-clipping conditional variance map.
 
-    Salt-and-pepper impulses are pixel-level: one spatial mask is shared by
-    the RGB triplet and replaces the entire color pixel with black or white.
-    Gaussian, speckle and uniform random values are generated independently
-    for each color channel.
+    Gaussian: n ~ N(0, sigma^2), g = f + n.
+    Salt-and-Pepper: replace a total fraction p of RGB pixels with 0 or 1.
+    Mixed: add Gaussian noise first, then replace a fraction p with impulses.
 
-    The mixed model follows a Gaussian-additive image followed by impulse
-    replacement. Its variance map is the conditional variance of that mixture
-    before clipping. It is not the exact post-clipping variance.
+    For Salt-and-Pepper, the variance map is the conditional variance of the
+    additive replacement error. For Mixed, it is the variance of the mixture
+    of non-impulse Gaussian errors and black/white replacement errors. These
+    maps are pre-clipping and are used by Taguchi only in oracle mode.
     """
     config.validate()
     clean = _validate_rgb(image)
-    h, w, _ = clean.shape
-    zeros = np.zeros_like(clean, dtype=np.float32)
     metadata: Dict[str, Any] = asdict(config)
 
     if config.name == "gaussian":
@@ -80,56 +98,27 @@ def generate_noise(image: np.ndarray, config: NoiseConfig,
         metadata["model_equation"] = "g = f + n; n ~ N(0, sigma^2)"
 
     elif config.name == "salt_pepper":
-        mask = rng.random((h, w))
-        pepper = mask < config.density / 2.0
-        salt = (mask >= config.density / 2.0) & (mask < config.density)
-        corrupted = clean.copy()
-        corrupted[pepper, :] = 0.0
-        corrupted[salt, :] = 1.0
-        # For additive error e: P(e=-f)=p/2, P(e=1-f)=p/2, P(e=0)=1-p.
-        mean_error = config.density * (0.5 - clean)
-        second_moment = (config.density / 2.0) * (clean ** 2 + (1.0 - clean) ** 2)
-        variance_map = np.maximum(second_moment - mean_error ** 2, 0.0)
+        corrupted, _, _ = _apply_impulses(clean, config.density, rng)
+        variance_map = _impulse_error_variance(clean, config.density)
         metadata["model_equation"] = "impulse replacement: 0 or 1 with probability p/2 each"
-        metadata["density_definition"] = "total fraction p of pixels replaced"
-
-    elif config.name == "speckle":
-        multiplicative = rng.normal(0.0, config.sigma, clean.shape).astype(np.float32)
-        corrupted = clean + clean * multiplicative
-        variance_map = (clean ** 2) * (config.sigma ** 2)
-        metadata["model_equation"] = "g = f + f*n; n ~ N(0, sigma^2)"
-
-    elif config.name == "poisson":
-        counts = rng.poisson(clean * config.poisson_peak).astype(np.float32)
-        corrupted = counts / config.poisson_peak
-        variance_map = clean / config.poisson_peak
-        metadata["model_equation"] = "g = Poisson(f*P)/P; Var(g|f) = f/P"
-
-    elif config.name == "uniform":
-        noise = rng.uniform(-config.amplitude, config.amplitude, clean.shape).astype(np.float32)
-        corrupted = clean + noise
-        variance_map = np.full_like(clean, config.amplitude ** 2 / 3.0)
-        metadata["model_equation"] = "g = f + u; u ~ U(-a, a); Var(u)=a^2/3"
+        metadata["density_definition"] = "total fraction p of RGB pixels replaced"
 
     elif config.name == "mixed":
         gaussian = rng.normal(0.0, config.sigma, clean.shape).astype(np.float32)
-        corrupted = clean + gaussian
-        mask = rng.random((h, w))
-        pepper = mask < config.density / 2.0
-        salt = (mask >= config.density / 2.0) & (mask < config.density)
-        corrupted[pepper, :] = 0.0
-        corrupted[salt, :] = 1.0
-        # Mixture variance: non-impulse samples carry Gaussian noise;
-        # impulse samples are replaced by 0 or 1. Calculated before clipping.
+        gaussian_corrupted = clean + gaussian
+        corrupted, _, _ = _apply_impulses(gaussian_corrupted, config.density, rng)
         p = config.density
         mean_error = p * (0.5 - clean)
         second_moment = ((1.0 - p) * (config.sigma ** 2)
                          + (p / 2.0) * (clean ** 2 + (1.0 - clean) ** 2))
         variance_map = np.maximum(second_moment - mean_error ** 2, 0.0)
-        metadata["model_equation"] = "Gaussian component with probability 1-p; salt/pepper replacement with probability p"
-        metadata["density_definition"] = "total fraction p of pixels replaced"
+        metadata["model_equation"] = (
+            "Gaussian component with probability 1-p; "
+            "salt/pepper replacement with probability p"
+        )
+        metadata["density_definition"] = "total fraction p of RGB pixels replaced"
 
-    else:  # defensive; validation above should make this unreachable
+    else:  # Defensive guard; validation above should make this unreachable.
         raise RuntimeError("Noise model dispatch failed.")
 
     if config.clip:
@@ -140,6 +129,6 @@ def generate_noise(image: np.ndarray, config: NoiseConfig,
 
     return NoiseResult(
         image=corrupted.astype(np.float32),
-        variance_map=np.broadcast_to(variance_map, clean.shape).astype(np.float32).copy(),
+        variance_map=np.asarray(variance_map, dtype=np.float32),
         metadata=metadata,
     )
