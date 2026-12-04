@@ -19,7 +19,7 @@ NoiseName = Literal["gaussian", "salt_pepper", "mixed"]
 class NoiseConfig:
     """Configuration for one of the three supported synthetic noise models."""
     name: NoiseName
-    sigma: float = 0.05
+    sigma_squared: float = 0.0025
     density: float = 0.05
     clip: bool = True
 
@@ -29,10 +29,12 @@ class NoiseConfig:
             raise ValueError(
                 f"Unsupported noise model: {self.name}. Supported models: {sorted(supported)}"
             )
-        if self.sigma < 0:
-            raise ValueError("sigma must be >= 0")
-        if not 0 <= self.density <= 1:
-            raise ValueError("density must be in [0, 1]")
+        if self.name in ("gaussian", "mixed"):
+            if not np.isfinite(self.sigma_squared) or self.sigma_squared < 0:
+                raise ValueError("sigma_squared (Gaussian noise variance) must be finite and >= 0")
+        if self.name in ("salt_pepper", "mixed"):
+            if not np.isfinite(self.density) or not 0 <= self.density <= 1:
+                raise ValueError("density must be finite and in [0, 1]")
 
 
 @dataclass
@@ -78,7 +80,8 @@ def generate_noise(image: np.ndarray, config: NoiseConfig,
                    rng: np.random.Generator) -> NoiseResult:
     """Corrupt RGB input and return its pre-clipping conditional variance map.
 
-    Gaussian: n ~ N(0, sigma^2), g = f + n.
+    Gaussian: n ~ N(0, sigma^2), g = f + n. The input is sigma_squared;
+    the generator derives sigma = sqrt(sigma_squared) for the RNG scale.
     Salt-and-Pepper: replace a total fraction p of RGB pixels with 0 or 1.
     Mixed: add Gaussian noise first, then replace a fraction p with impulses.
 
@@ -90,11 +93,18 @@ def generate_noise(image: np.ndarray, config: NoiseConfig,
     config.validate()
     clean = _validate_rgb(image)
     metadata: Dict[str, Any] = asdict(config)
+    # Record only parameters that apply to the selected model.
+    if config.name == "gaussian":
+        metadata.pop("density", None)
+    elif config.name == "salt_pepper":
+        metadata.pop("sigma_squared", None)
 
     if config.name == "gaussian":
-        noise = rng.normal(0.0, config.sigma, clean.shape).astype(np.float32)
+        sigma = float(np.sqrt(config.sigma_squared))
+        noise = rng.normal(loc=0.0, scale=sigma, size=clean.shape).astype(np.float32)
         corrupted = clean + noise
-        variance_map = np.full_like(clean, config.sigma ** 2)
+        variance_map = np.full_like(clean, config.sigma_squared)
+        metadata["sigma_standard_deviation_derived"] = sigma
         metadata["model_equation"] = "g = f + n; n ~ N(0, sigma^2)"
 
     elif config.name == "salt_pepper":
@@ -104,12 +114,13 @@ def generate_noise(image: np.ndarray, config: NoiseConfig,
         metadata["density_definition"] = "total fraction p of RGB pixels replaced"
 
     elif config.name == "mixed":
-        gaussian = rng.normal(0.0, config.sigma, clean.shape).astype(np.float32)
+        sigma = float(np.sqrt(config.sigma_squared))
+        gaussian = rng.normal(loc=0.0, scale=sigma, size=clean.shape).astype(np.float32)
         gaussian_corrupted = clean + gaussian
         corrupted, _, _ = _apply_impulses(gaussian_corrupted, config.density, rng)
         p = config.density
         mean_error = p * (0.5 - clean)
-        second_moment = ((1.0 - p) * (config.sigma ** 2)
+        second_moment = ((1.0 - p) * config.sigma_squared
                          + (p / 2.0) * (clean ** 2 + (1.0 - clean) ** 2))
         variance_map = np.maximum(second_moment - mean_error ** 2, 0.0)
         metadata["model_equation"] = (
@@ -117,6 +128,7 @@ def generate_noise(image: np.ndarray, config: NoiseConfig,
             "salt/pepper replacement with probability p"
         )
         metadata["density_definition"] = "total fraction p of RGB pixels replaced"
+        metadata["sigma_standard_deviation_derived"] = sigma
 
     else:  # Defensive guard; validation above should make this unreachable.
         raise RuntimeError("Noise model dispatch failed.")

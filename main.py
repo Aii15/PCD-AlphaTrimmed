@@ -20,8 +20,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--window-sizes", nargs="+", type=int, default=[5])
     parser.add_argument("--repeats", type=int, default=3,
                         help="Independent noise realizations per condition.")
-    parser.add_argument("--sigmas", nargs="+", type=float, default=[0.02, 0.05, 0.10, 0.15],
-                        help="Gaussian sigma levels; used in mixed noise too.")
+    parser.add_argument("--gaussian-variances", nargs="+", type=float,
+                        default=[0.0004, 0.0025, 0.01, 0.0225],
+                        help="Gaussian noise variance levels (sigma^2); used in mixed noise too.")
     parser.add_argument("--densities", nargs="+", type=float, default=[0.05, 0.10, 0.20, 0.30],
                         help="Total salt-and-pepper impulse density levels.")
     parser.add_argument("--alpha", type=float, default=0.20,
@@ -50,7 +51,7 @@ def main() -> None:
         filters=args.filters,
         window_sizes=args.window_sizes,
         repeats=args.repeats,
-        sigmas=args.sigmas,
+        gaussian_variances=args.gaussian_variances,
         densities=args.densities,
         alpha=args.alpha,
         threshold=args.threshold,

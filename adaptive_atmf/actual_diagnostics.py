@@ -7,7 +7,7 @@ images saved for each condition.
 
 Figures:
 - Metric against the selected noise parameter(s), split by image/window.
-- For mixed noise, metric heatmaps over (sigma, impulse density).
+- For mixed noise, metric heatmaps over (Gaussian variance sigma squared, impulse density).
 - Actual RGB-luminance surfaces and histograms for original/noisy/restored data.
 - Actual noise and restoration residual histograms.
 
@@ -38,7 +38,7 @@ FILTER_LABELS = {
     "proposed": "Proposed Adaptive ATMF",
 }
 PARAMETER_INFO = {
-    "gaussian": ("sigma", "Simpangan baku derau Gaussian (σ)"),
+    "gaussian": ("sigma_squared", "Varians derau Gaussian (σ²)"),
     "salt_pepper": ("density", "Densitas impuls Salt-and-Pepper (p)"),
 }
 METRIC_LABELS = {
@@ -68,9 +68,24 @@ METRIC_FILE_LABELS = {
     "runtime_seconds": "waktu_proses_detik",
 }
 PARAMETER_FILE_LABELS = {
-    "sigma": "simpangan_baku_derau",
+    "sigma_squared": "varians_derau_gaussian",
+    "sigma": "simpangan_baku_derau_data_lama",
     "density": "densitas_impuls",
 }
+
+
+def _gaussian_parameter_info(frame: pd.DataFrame) -> tuple[str | None, str]:
+    """Resolve the current variance column or a legacy sigma column.
+
+    New runs always store ``sigma_squared``. Older result CSVs stored the
+    standard deviation in ``sigma``; keep those readable without relabeling
+    their old values as variances.
+    """
+    if "sigma_squared" in frame.columns:
+        return "sigma_squared", "Varians derau Gaussian (σ²)"
+    if "sigma" in frame.columns:
+        return "sigma", "Simpangan baku derau Gaussian (σ) — data versi lama"
+    return None, "Varians derau Gaussian (σ²)"
 
 
 def _slug(text: str) -> str:
@@ -101,7 +116,7 @@ def generate_metric_figures(metrics_csv: str | Path | pd.DataFrame, output_dir: 
     Each image and each window size gets its own figure so that images or
     neighborhood sizes are not silently pooled into a misleading average.
     Standard deviation bars are computed across repeats/observations in the
-    actual run. For mixed noise, a 2-D heatmap is used when both sigma and
+    actual run. For mixed noise, a 2-D heatmap is used when both Gaussian variance and
     density vary; otherwise the varying parameter is shown as a line chart.
     """
     if isinstance(metrics_csv, pd.DataFrame):
@@ -142,16 +157,19 @@ def generate_metric_figures(metrics_csv: str | Path | pd.DataFrame, output_dir: 
             context_title = f"{image_name} | Jendela {window}×{window}"
             filename_base = f"{_slug(image_name)}_jendela_{window}"
 
+            gaussian_column, gaussian_label = _gaussian_parameter_info(frame)
+
             if noise_model == "mixed":
-                sigmas = sorted(float(v) for v in frame["sigma"].dropna().unique()) if "sigma" in frame else []
+                gaussian_values = (sorted(float(v) for v in frame[gaussian_column].dropna().unique())
+                                   if gaussian_column is not None else [])
                 densities = sorted(float(v) for v in frame["density"].dropna().unique()) if "density" in frame else []
-                if len(sigmas) > 1 and len(densities) > 1:
-                    rows = frame.groupby(["filter", "sigma", "density"], dropna=False)[metric].mean().reset_index()
+                if len(gaussian_values) > 1 and len(densities) > 1:
+                    rows = frame.groupby(["filter", gaussian_column, "density"], dropna=False)[metric].mean().reset_index()
                     matrices: dict[str, np.ndarray] = {}
                     all_values: list[float] = []
                     for method in methods:
-                        pivot = rows[rows["filter"] == method].pivot(index="sigma", columns="density", values=metric)
-                        matrix = pivot.reindex(index=sigmas, columns=densities).to_numpy(dtype=float)
+                        pivot = rows[rows["filter"] == method].pivot(index=gaussian_column, columns="density", values=metric)
+                        matrix = pivot.reindex(index=gaussian_values, columns=densities).to_numpy(dtype=float)
                         matrices[method] = matrix
                         all_values.extend(matrix[np.isfinite(matrix)].ravel().tolist())
                     if all_values:
@@ -168,10 +186,10 @@ def generate_metric_figures(metrics_csv: str | Path | pd.DataFrame, output_dir: 
                                                      cmap="viridis", vmin=vmin, vmax=vmax)
                             ax.set_title(FILTER_LABELS.get(method, method))
                             ax.set_xticks(range(len(densities)), [f"{v:g}" for v in densities])
-                            ax.set_yticks(range(len(sigmas)), [f"{v:g}" for v in sigmas])
+                            ax.set_yticks(range(len(gaussian_values)), [f"{v:g}" for v in gaussian_values])
                             ax.set_xlabel("Densitas impuls Salt-and-Pepper (p)")
-                            ax.set_ylabel("Simpangan baku derau Gaussian (σ)")
-                            for ri in range(len(sigmas)):
+                            ax.set_ylabel(gaussian_label)
+                            for ri in range(len(gaussian_values)):
                                 for ci in range(len(densities)):
                                     value = matrix[ri, ci]
                                     if np.isfinite(value):
@@ -195,8 +213,12 @@ def generate_metric_figures(metrics_csv: str | Path | pd.DataFrame, output_dir: 
                     continue
 
                 # Mixed experiment with only one varied component: line chart.
-                varying = "density" if len(densities) > 1 else "sigma" if len(sigmas) > 1 else None
-                x_label = "Densitas impuls Salt-and-Pepper (p)" if varying == "density" else "Simpangan baku derau Gaussian (σ)"
+                varying = ("density" if len(densities) > 1 else
+                           gaussian_column if len(gaussian_values) > 1 else None)
+                x_label = ("Densitas impuls Salt-and-Pepper (p)" if varying == "density"
+                           else gaussian_label)
+            elif noise_model == "gaussian":
+                varying, x_label = gaussian_column, gaussian_label
             else:
                 varying, x_label = PARAMETER_INFO.get(noise_model, (None, "Parameter noise"))
                 if varying not in frame.columns:
