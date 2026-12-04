@@ -22,13 +22,10 @@ The project compares three non-adaptive baselines and three adaptive alpha-trimm
 ## 2. Noise models
 
 1. **Gaussian:** additive white Gaussian noise, `g = f + n`, `n ~ N(0, sigma^2)`.
-   The experiment input and CSV parameter are the variance `sigma_squared` (σ²); internally the generator uses `sqrt(sigma_squared)` as the standard deviation for `rng.normal`.
 2. **Salt-and-Pepper:** a spatial RGB pixel is replaced with black or white with total probability `p`, each with probability `p/2`.
 3. **Mixed:** Gaussian corruption followed by salt-and-pepper pixel replacement.
 
 These three models are the only supported corruption models in the current project version.
-
-For Gaussian and Mixed experiments, `--gaussian-variances` takes one or more variance values (σ²), not standard-deviation values (σ). Newly generated `metrics_raw.csv`, `metrics_summary.csv`, `condition.json`, and `run_manifest.json` record the parameter as `sigma_squared`. The original standard deviation is retained in `condition.json` only as `sigma_standard_deviation_derived` for auditability. Existing CSVs with the older `sigma` column are still supported by the actual-run diagram reader and are labeled as legacy standard-deviation data.
 
 Noise is clipped to `[0,1]` by default to represent the finite dynamic range of normalized 8-bit images. The clipping step changes the probability distribution near the intensity limits; this is recorded in the experiment metadata.
 
@@ -120,14 +117,14 @@ This synthetic image is for checking the pipeline only. Use several natural clea
 
 ```bash
 python main.py --images dataset/demo_rgb.png --noise mixed \
-  --gaussian-variances 0.0025 --densities 0.10 --window-sizes 5 \
+  --sigmas 0.05 --densities 0.10 --window-sizes 5 \
   --repeats 2 --output results/demo
 ```
 
 Windows PowerShell can use the command on one line:
 
 ```powershell
-python main.py --images dataset/demo_rgb.png --noise mixed --gaussian-variances 0.0025 --densities 0.10 --window-sizes 5 --repeats 2 --output results/demo
+python main.py --images dataset/demo_rgb.png --noise mixed --sigmas 0.05 --densities 0.10 --window-sizes 5 --repeats 2 --output results/demo
 ```
 
 ## 8. Run the noise-model experiments
@@ -135,7 +132,7 @@ python main.py --images dataset/demo_rgb.png --noise mixed --gaussian-variances 
 Gaussian:
 
 ```bash
-python main.py --images dataset/peppers.png --noise gaussian --gaussian-variances 0.0004 0.0025 0.01 0.0225 --window-sizes 3 5 7 --repeats 5 --output results/gaussian
+python main.py --images dataset/peppers.png --noise gaussian --sigmas 0.02 0.05 0.10 0.15 --window-sizes 3 5 7 --repeats 5 --output results/gaussian
 ```
 
 Salt-and-Pepper:
@@ -145,16 +142,16 @@ python main.py --images dataset/peppers.png --noise salt_pepper --densities 0.05
 ```
 
 
-Mixed Gaussian + Salt-and-Pepper (all variance-density combinations):
+Mixed Gaussian + Salt-and-Pepper (all sigma-density combinations):
 
 ```bash
-python main.py --images dataset/peppers.png --noise mixed --gaussian-variances 0.0004 0.0025 0.01 --densities 0.05 0.10 0.20 --window-sizes 3 5 7 --repeats 5 --output results/mixed
+python main.py --images dataset/peppers.png --noise mixed --sigmas 0.02 0.05 0.10 --densities 0.05 0.10 0.20 --window-sizes 3 5 7 --repeats 5 --output results/mixed
 ```
 
 Multiple clean images can be evaluated together:
 
 ```bash
-python main.py --images dataset/peppers.png dataset/baboon.png dataset/lena.png --noise gaussian --gaussian-variances 0.0025 0.01 --window-sizes 5 --repeats 5 --output results/multi_image
+python main.py --images dataset/peppers.png dataset/baboon.png dataset/lena.png --noise gaussian --sigmas 0.05 0.10 --window-sizes 5 --repeats 5 --output results/multi_image
 ```
 
 ## 9. Taguchi noise-variance modes
@@ -244,8 +241,8 @@ SNR definition, and interpretation limits.
 
 The GUI now generates analytical diagrams **from the actual run**, rather than running a second fixed-parameter diagnostic simulation. It reads `metrics_raw.csv` and the exact `original.png`, `noisy.png`, and restored images saved for the selected image/noise/window condition.
 
-- The primary metric plot uses the selected noise model and its varied parameter: Gaussian variance (σ²) for Gaussian, impulse density for Salt-and-Pepper, and both Gaussian variance and impulse density for Mixed noise.
-- For mixed Gaussian + Salt-and-Pepper, if both Gaussian variance (σ²) and density vary, the GUI creates a metric heatmap over the actual variance-density grid. If only one parameter varies, it creates a line chart; if neither varies, it creates a direct method comparison.
+- The primary metric plot uses the selected noise model and its varied parameter: sigma for Gaussian, impulse density for Salt-and-Pepper, and both sigma and impulse density for Mixed noise.
+- For mixed Gaussian + Salt-and-Pepper, if both sigma and density vary, the GUI creates a metric heatmap over the actual sigma-density grid. If only one parameter varies, it creates a line chart; if neither varies, it creates a direct method comparison.
 - The selected metric can be SNR (Eq. 16 of the reference paper), PSNR, SSIM, MSE, MAE, or runtime. SNR and PSNR are different quantities and must not be interchanged.
 - For a selected saved condition, the GUI creates luminance 3-D surfaces, luminance histograms, and residual histograms from the actual RGB files. The surface is a downsampled luminance visualization, not a new algorithm output.
 - Each image and window size is plotted separately to avoid silently combining unlike image content or neighborhood sizes. Error bars represent standard deviation across observations/repeats in the actual result table.
@@ -256,9 +253,9 @@ No additional noise realizations are generated for these figures. The 3-D surfac
 
 Pada sidebar GUI, setiap model gangguan disertai ringkasan sifatnya dan arti parameter yang dipakai:
 
-- **Gaussian**: derau aditif normal; parameter input adalah varians σ². Program menurunkan simpangan baku σ = √(σ²) secara internal.
+- **Gaussian**: derau aditif normal; sigma adalah simpangan baku dan variansnya sigma kuadrat.
 - **Salt-and-Pepper**: impuls hitam/putih; densitas menunjukkan proporsi total piksel yang diganti.
-- **Mixed**: kombinasi Gaussian dan Salt-and-Pepper; varians Gaussian (σ²) dan densitas impuls diatur terpisah.
+- **Mixed**: kombinasi Gaussian dan Salt-and-Pepper; sigma dan densitas impuls diatur terpisah.
 
 Parameter filter juga diberi keterangan: ukuran jendela adalah ukuran lingkungan ganjil, alpha adalah proporsi pemangkasan di masing-masing ekor, threshold T mengatur toleransi kriteria simetri Proposed, rentang alpha menentukan kandidat Jaeckel, dan MAD mengontrol jumlah jendela sampel untuk estimasi varians Taguchi.
 

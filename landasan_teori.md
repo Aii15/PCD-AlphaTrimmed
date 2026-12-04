@@ -175,7 +175,7 @@ Threshold `T` mengatur toleransi terhadap perubahan rata-rata pusat. Paper mengg
  g=f+n,\qquad n\sim\mathcal N(0,\sigma^2),\qquad \operatorname{Var}(n)=\sigma^2.
 \]
 
-Pada implementasi eksperimen, satu-satunya parameter input Gaussian adalah varians σ². Generator menghitung simpangan baku σ = √(σ²) secara internal karena fungsi pembangkit bilangan acak membutuhkan simpangan baku, bukan varians. Dengan demikian, peta varians teoritis sebelum clipping bernilai tepat sebesar input σ². Noise ditambahkan secara independen pada setiap kanal. Nilai kemudian di-*clip* ke `[0,1]`. Clipping menghasilkan saturasi di batas dan mengubah bentuk distribusi yang semula Gaussian.
+Noise ditambahkan secara independen pada setiap kanal. Nilai kemudian di-*clip* ke `[0,1]`. Clipping menghasilkan saturasi di batas dan mengubah bentuk distribusi yang semula Gaussian.
 
 ### 9.2 Salt-and-Pepper Noise
 

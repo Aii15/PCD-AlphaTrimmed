@@ -23,26 +23,15 @@ def _slug(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("_")
 
 
-def build_conditions(noise: str, gaussian_variances: list[float],
-                     densities: list[float]) -> list[dict[str, float]]:
-    """Build conditions using Gaussian variance (sigma squared) as the input."""
-    if noise in ("gaussian", "mixed"):
-        if not gaussian_variances:
-            raise ValueError("Provide at least one Gaussian noise variance (sigma_squared).")
-        if any(not np.isfinite(value) or value < 0 for value in gaussian_variances):
-            raise ValueError("Gaussian noise variances must be finite and >= 0.")
-    if noise in ("salt_pepper", "mixed"):
-        if not densities:
-            raise ValueError("Provide at least one impulse density.")
-        if any(not np.isfinite(value) or not 0 <= value <= 1 for value in densities):
-            raise ValueError("Impulse densities must be finite and in [0, 1].")
+def build_conditions(noise: str, sigmas: list[float], densities: list[float]) -> list[dict[str, float]]:
+    """Build parameter conditions for Gaussian, Salt-and-Pepper, or Mixed noise."""
     if noise == "gaussian":
-        return [{"sigma_squared": float(value)} for value in gaussian_variances]
+        return [{"sigma": value} for value in sigmas]
     if noise == "salt_pepper":
-        return [{"density": float(value)} for value in densities]
+        return [{"density": value} for value in densities]
     if noise == "mixed":
-        return [{"sigma_squared": float(variance), "density": float(density)}
-                for variance in gaussian_variances for density in densities]
+        return [{"sigma": sigma, "density": density}
+                for sigma in sigmas for density in densities]
     raise ValueError(
         f"Unknown noise model: {noise}. Supported models: gaussian, salt_pepper, mixed"
     )
@@ -59,7 +48,7 @@ def run_experiment(
     filters: list[str],
     window_sizes: list[int],
     repeats: int,
-    gaussian_variances: list[float],
+    sigmas: list[float],
     densities: list[float],
     alpha: float = 0.20,
     threshold: float = 0.5,
@@ -93,7 +82,7 @@ def run_experiment(
 
     root = Path(output_dir)
     root.mkdir(parents=True, exist_ok=True)
-    conditions = build_conditions(noise, gaussian_variances, densities)
+    conditions = build_conditions(noise, sigmas, densities)
     rows: list[dict[str, Any]] = []
     total_jobs = len(image_paths) * len(conditions) * len(window_sizes) * repeats * len(filters)
     completed_jobs = 0
@@ -213,7 +202,7 @@ def run_experiment(
     raw_path = root / "metrics_raw.csv"
     raw.to_csv(raw_path, index=False)
 
-    grouping = [c for c in ["image", "noise_model", "sigma_squared", "density",
+    grouping = [c for c in ["image", "noise_model", "sigma", "density",
                              "window_size", "filter", "variance_mode"]
                 if c in raw.columns]
     metric_columns = ["MSE", "MAE", "PSNR_dB", "SNR_dB", "SSIM", "runtime_seconds",
@@ -226,7 +215,7 @@ def run_experiment(
     summary.to_csv(summary_path, index=False)
 
     # Create simple metric plots when one noise parameter varies.
-    for parameter in ("sigma_squared", "density", "window_size"):
+    for parameter in ("sigma", "density", "window_size"):
         if parameter in raw.columns and raw[parameter].notna().any() and raw[parameter].nunique() > 1:
             grouped = raw.groupby([parameter, "filter"], dropna=False)[metric_columns].mean().reset_index()
             grouped = grouped.rename(columns={"PSNR_dB": "PSNR_dB_mean"})

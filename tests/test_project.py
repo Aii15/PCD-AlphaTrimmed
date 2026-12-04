@@ -1,7 +1,5 @@
 """Fast unit tests for the research implementation (run: python -m unittest discover -s tests)."""
 import unittest
-import contextlib
-import io
 import numpy as np
 
 from adaptive_atmf.noise_models import NoiseConfig, generate_noise
@@ -20,38 +18,15 @@ class NoiseModelTests(unittest.TestCase):
         self.image = np.full((20, 24, 3), 0.4, dtype=np.float32)
 
     def test_known_noise_variance_formulas(self):
-        gaussian = generate_noise(self.image, NoiseConfig("gaussian", sigma_squared=0.04),
+        gaussian = generate_noise(self.image, NoiseConfig("gaussian", sigma=0.2),
                                   np.random.default_rng(1))
         salt_pepper = generate_noise(self.image, NoiseConfig("salt_pepper", density=0.1),
                                      np.random.default_rng(2))
-        mixed = generate_noise(self.image, NoiseConfig("mixed", sigma_squared=0.04, density=0.1),
+        mixed = generate_noise(self.image, NoiseConfig("mixed", sigma=0.2, density=0.1),
                                np.random.default_rng(3))
-        self.assertTrue(np.allclose(gaussian.variance_map, 0.04))
+        self.assertTrue(np.allclose(gaussian.variance_map, 0.2 ** 2))
         self.assertTrue(np.all(salt_pepper.variance_map >= 0))
-        self.assertNotIn("sigma_squared", salt_pepper.metadata)
         self.assertTrue(np.all(mixed.variance_map >= 0))
-        self.assertEqual(gaussian.metadata["sigma_squared"], 0.04)
-        self.assertAlmostEqual(gaussian.metadata["sigma_standard_deviation_derived"], 0.2)
-
-    def test_variance_input_is_converted_to_standard_deviation_exactly_once(self):
-        variance = 0.0025
-        seed = 4321
-        expected_noise = np.random.default_rng(seed).normal(
-            loc=0.0, scale=np.sqrt(variance), size=self.image.shape
-        ).astype(np.float32)
-        result = generate_noise(
-            self.image,
-            NoiseConfig("gaussian", sigma_squared=variance, clip=False),
-            np.random.default_rng(seed),
-        )
-        self.assertTrue(np.allclose(result.image, self.image + expected_noise))
-        self.assertTrue(np.allclose(result.variance_map, variance))
-
-    def test_invalid_gaussian_variance_is_rejected(self):
-        for value in (-0.1, float("nan"), float("inf")):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    NoiseConfig("gaussian", sigma_squared=value).validate()
 
     def test_removed_noise_models_are_rejected(self):
         for removed in ("speckle", "poisson", "uniform"):
@@ -80,9 +55,9 @@ class NoiseModelTests(unittest.TestCase):
 
     def test_all_supported_noise_models_return_valid_images_and_variances(self):
         configs = [
-            NoiseConfig("gaussian", sigma_squared=0.0025),
+            NoiseConfig("gaussian", sigma=0.05),
             NoiseConfig("salt_pepper", density=0.1),
-            NoiseConfig("mixed", sigma_squared=0.0025, density=0.1),
+            NoiseConfig("mixed", sigma=0.05, density=0.1),
         ]
         for i, config in enumerate(configs):
             with self.subTest(model=config.name):
@@ -97,71 +72,20 @@ class NoiseModelTests(unittest.TestCase):
 class ExperimentConfigurationTests(unittest.TestCase):
     def test_only_three_noise_models_generate_conditions(self):
         from adaptive_atmf.experiment import build_conditions
-        self.assertEqual(build_conditions("gaussian", [0.0004, 0.0025], [0.1]),
-                         [{"sigma_squared": 0.0004}, {"sigma_squared": 0.0025}])
+        self.assertEqual(build_conditions("gaussian", [0.02, 0.05], [0.1]),
+                         [{"sigma": 0.02}, {"sigma": 0.05}])
         self.assertEqual(build_conditions("salt_pepper", [0.02], [0.1, 0.2]),
                          [{"density": 0.1}, {"density": 0.2}])
-        self.assertEqual(build_conditions("mixed", [0.0004, 0.0025], [0.1, 0.2]), [
-            {"sigma_squared": 0.0004, "density": 0.1},
-            {"sigma_squared": 0.0004, "density": 0.2},
-            {"sigma_squared": 0.0025, "density": 0.1},
-            {"sigma_squared": 0.0025, "density": 0.2},
+        self.assertEqual(build_conditions("mixed", [0.02, 0.05], [0.1, 0.2]), [
+            {"sigma": 0.02, "density": 0.1},
+            {"sigma": 0.02, "density": 0.2},
+            {"sigma": 0.05, "density": 0.1},
+            {"sigma": 0.05, "density": 0.2},
         ])
         for removed in ("speckle", "poisson", "uniform"):
             with self.subTest(model=removed):
                 with self.assertRaises(ValueError):
-                    build_conditions(removed, [0.0025], [0.1])
-
-
-class ExperimentRunnerIntegrationTests(unittest.TestCase):
-    def test_gaussian_and_mixed_runs_export_variance_parameter_consistently(self):
-        import json
-        import tempfile
-        from pathlib import Path
-        from PIL import Image
-        from adaptive_atmf.experiment import run_experiment
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            rgb = np.random.default_rng(765).uniform(0.15, 0.85, (20, 24, 3))
-            image_path = root / "test_rgb.png"
-            Image.fromarray(np.uint8(np.round(rgb * 255))).save(image_path)
-
-            cases = [
-                ("gaussian", [0.0004, 0.0025], [], ["mean"], "estimated"),
-                ("mixed", [0.0025], [0.10], ["taguchi"], "oracle"),
-            ]
-            for noise, variances, densities, filters, variance_mode in cases:
-                output_dir = root / f"output_{noise}"
-                raw, summary = run_experiment(
-                    image_paths=[str(image_path)],
-                    noise=noise,
-                    output_dir=str(output_dir),
-                    filters=filters,
-                    window_sizes=[3],
-                    repeats=1,
-                    gaussian_variances=variances,
-                    densities=densities,
-                    variance_mode=variance_mode,
-                    mad_windows=20,
-                    batch_rows=8,
-                    seed=42,
-                )
-                with self.subTest(noise=noise):
-                    self.assertIn("sigma_squared", raw.columns)
-                    self.assertNotIn("sigma", raw.columns)
-                    self.assertEqual(set(raw["sigma_squared"].dropna()), set(variances))
-                    self.assertFalse(summary.empty)
-                    condition_files = list(output_dir.rglob("condition.json"))
-                    self.assertEqual(len(condition_files), len(variances) if noise == "gaussian" else 1)
-                    for condition_file in condition_files:
-                        metadata = json.loads(condition_file.read_text(encoding="utf-8"))
-                        variance = metadata["noise"]["sigma_squared"]
-                        self.assertAlmostEqual(metadata["noise"]["sigma_standard_deviation_derived"] ** 2, variance)
-                    if noise == "gaussian":
-                        self.assertTrue((output_dir / "plot_psnr_vs_sigma_squared.png").exists())
-                    self.assertTrue((output_dir / "metrics_raw.csv").exists())
-                    self.assertTrue((output_dir / "metrics_summary.csv").exists())
+                    build_conditions(removed, [0.05], [0.1])
 
 
 class FilterTests(unittest.TestCase):
@@ -269,38 +193,6 @@ class MetricTests(unittest.TestCase):
 
 
 class ActualDiagnosticTests(unittest.TestCase):
-    def test_metric_figure_keeps_legacy_sigma_csv_interpreted_as_standard_deviation(self):
-        import tempfile
-        import pandas as pd
-        from pathlib import Path
-        from adaptive_atmf.actual_diagnostics import generate_metric_figures
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            rows = []
-            for method in ("mean", "proposed"):
-                for old_sigma in (0.02, 0.05):
-                    rows.append({
-                        "image": "legacy_rgb", "noise_model": "gaussian",
-                        "sigma": old_sigma, "window_size": 3,
-                        "filter": method, "SNR_dB": 20.0 - old_sigma,
-                    })
-            figure_paths = generate_metric_figures(
-                pd.DataFrame(rows), root / "legacy_plots", "gaussian", "SNR_dB"
-            )
-            self.assertEqual(len(figure_paths), 1)
-            self.assertIn("simpangan_baku_derau_data_lama", figure_paths[0].name)
-            self.assertTrue(figure_paths[0].exists())
-
-    def test_cli_exposes_gaussian_variance_as_the_only_noise_parameter(self):
-        from main import build_parser
-        parser = build_parser()
-        parsed = parser.parse_args(["--images", "example.png", "--noise", "gaussian"])
-        self.assertEqual(parsed.gaussian_variances, [0.0004, 0.0025, 0.01, 0.0225])
-        with contextlib.redirect_stderr(io.StringIO()):
-            with self.assertRaises(SystemExit):
-                parser.parse_args(["--images", "example.png", "--noise", "gaussian", "--sigmas", "0.05"])
-
     def test_metric_figure_uses_actual_mixed_experiment_rows(self):
         import tempfile
         import pandas as pd
@@ -311,14 +203,14 @@ class ActualDiagnosticTests(unittest.TestCase):
             root = Path(tmp)
             rows = []
             for method, offset in (("mean", 0.0), ("proposed", 1.0)):
-                for sigma_squared in (0.0004, 0.0025):
+                for sigma in (0.02, 0.05):
                     for density in (0.05, 0.10):
                         for repeat in (1, 2):
                             rows.append({
                                 "image": "unit_rgb", "noise_model": "mixed",
-                                "sigma_squared": sigma_squared, "density": density,
+                                "sigma": sigma, "density": density,
                                 "window_size": 3, "filter": method,
-                                "repeat": repeat, "SNR_dB": 20.0 + offset - sigma_squared * 10 - density * 5,
+                                "repeat": repeat, "SNR_dB": 20.0 + offset - sigma * 10 - density * 5,
                             })
             csv_path = root / "metrics_raw.csv"
             pd.DataFrame(rows).to_csv(csv_path, index=False)
@@ -338,20 +230,20 @@ class ActualDiagnosticTests(unittest.TestCase):
             rows = []
             metric_keys = list(METRIC_LABELS)
             for method_index, method in enumerate(("mean", "proposed")):
-                for sigma_squared in (0.0004, 0.0036):
+                for sigma in (0.02, 0.06):
                     for repeat in (1, 2):
                         row = {
                             "image": "unit_rgb", "noise_model": "gaussian",
-                            "sigma_squared": sigma_squared, "window_size": 3,
+                            "sigma": sigma, "window_size": 3,
                             "filter": method, "repeat": repeat,
                         }
                         row.update({
-                            "SNR_dB": 22.0 - sigma_squared * 10 - method_index,
-                            "PSNR_dB": 30.0 - sigma_squared * 10 - method_index,
-                            "SSIM": 0.95 - sigma_squared - method_index * 0.01,
-                            "MSE": 0.001 + sigma_squared * 0.01 + method_index * 0.0001,
-                            "MAE": 0.01 + sigma_squared * 0.1 + method_index * 0.001,
-                            "runtime_seconds": 0.02 + sigma_squared + method_index * 0.005,
+                            "SNR_dB": 22.0 - sigma * 10 - method_index,
+                            "PSNR_dB": 30.0 - sigma * 10 - method_index,
+                            "SSIM": 0.95 - sigma - method_index * 0.01,
+                            "MSE": 0.001 + sigma * 0.01 + method_index * 0.0001,
+                            "MAE": 0.01 + sigma * 0.1 + method_index * 0.001,
+                            "runtime_seconds": 0.02 + sigma + method_index * 0.005,
                         })
                         rows.append(row)
             csv_path = root / "metrics_raw.csv"

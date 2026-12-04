@@ -6,8 +6,8 @@ filter implementations.
 """
 from __future__ import annotations
 
-import re
 import math
+import re
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -52,8 +52,8 @@ FILTER_DESCRIPTIONS = {
 NOISE_DESCRIPTIONS = {
     "gaussian": (
         "Derau aditif dengan sampel berdistribusi normal dan rata-rata nol. "
-        "Parameter input adalah varians derau σ². Program menghitung simpangan baku σ = √(σ²) "
-        "secara internal untuk pembangkitan noise. Citra dipotong ke rentang [0, 1] (clipping)."
+        "Parameter sigma (σ) adalah simpangan baku; variansnya σ². "
+        "Pada citra 8-bit/ternormalisasi, nilai akhir dipotong ke rentang [0, 1] (clipping)."
     ),
     "salt_pepper": (
         "Derau impulsif yang mengganti sebagian piksel secara acak menjadi hitam (0) atau putih (1). "
@@ -62,8 +62,8 @@ NOISE_DESCRIPTIONS = {
     ),
     "mixed": (
         "Kombinasi derau Gaussian aditif dan Salt-and-Pepper impulsif. Gaussian ditambahkan terlebih "
-        "dahulu, lalu sebagian piksel diganti menjadi 0 atau 1. Parameter Gaussian yang dimasukkan "
-        "adalah varians σ², sedangkan parameter impuls adalah densitas (p)."
+        "dahulu, lalu sebagian piksel diganti menjadi 0 atau 1. Dua parameter utamanya adalah sigma "
+        "dan densitas impuls (p)."
     ),
 }
 
@@ -73,13 +73,12 @@ NOISE_DISPLAY_LABELS = {
     "mixed": "Gaussian + Salt-and-Pepper (campuran)",
 }
 
-# Internal result-column names are used in technical CSV files.
+# Internal column names remain stable for reproducibility and programmatic use.
 # GUI tables and user-facing CSV exports use readable Indonesian labels.
 COLUMN_LABELS = {
     "image": "Nama citra",
     "noise_model": "Model gangguan",
-    "sigma_squared": "Varians derau Gaussian (σ²)",
-    "sigma": "Simpangan baku derau (σ) — data versi lama",
+    "sigma": "Simpangan baku derau (σ)",
     "density": "Densitas impuls (p)",
     "window_size": "Ukuran jendela (piksel)",
     "repeat": "Pengulangan ke-",
@@ -161,8 +160,7 @@ def describe_condition_path(relative_path: Path) -> str:
     image_name, noise_key, parameter_key, window_key = parts[-4:]
     labels = []
     parameter_names = {
-        "sigma_squared": "Varians derau Gaussian",
-        "sigma": "Simpangan baku derau (data lama)",
+        "sigma": "Simpangan baku derau",
         "density": "Densitas impuls",
     }
     for match in re.finditer(r"([A-Za-z_]+)-([-+]?(?:\d+(?:\.\d*)?|\.\d+))", parameter_key):
@@ -183,8 +181,10 @@ def parse_float_list(raw: str, label: str) -> list[float]:
         values = [float(x) for x in tokens]
     except ValueError as exc:
         raise ValueError(f"{label}: format angka tidak valid.") from exc
-    if any(not math.isfinite(x) or x < 0 for x in values):
-        raise ValueError(f"{label}: nilai harus terbatas (finite) dan tidak boleh negatif.")
+    if any(not math.isfinite(x) for x in values):
+        raise ValueError(f"{label}: nilai harus berupa angka finite (bukan NaN atau tak hingga).")
+    if any(x < 0 for x in values):
+        raise ValueError(f"{label}: nilai tidak boleh negatif.")
     return values
 
 
@@ -218,18 +218,21 @@ def noise_controls(noise_label: str, mode: str) -> dict:
     """Show controls for the three supported noise models."""
     noise = NOISE_LABELS[noise_label]
     sweep = mode == "Eksperimen bertingkat"
-    params = {"gaussian_variances": [0.0025], "densities": [0.10]}
+    params = {"sigmas": [0.05], "densities": [0.10]}
 
     if noise in ("gaussian", "mixed"):
         if sweep:
-            params["gaussian_variances"] = parse_float_list(
-                st.text_input("Daftar varians derau Gaussian (σ²)", "0.0004, 0.0025, 0.01, 0.0225"),
-                "Varians Gaussian (sigma kuadrat)",
+            params["sigmas"] = parse_float_list(
+                st.text_input("Daftar simpangan baku derau Gaussian (σ)", "0.02, 0.05, 0.10, 0.15"),
+                "Sigma Gaussian",
             )
+            if any(value > 0.30 for value in params["sigmas"]):
+                raise ValueError("Simpangan baku Gaussian (σ) harus berada pada rentang 0 sampai 0,30.")
         else:
-            params["gaussian_variances"] = [float(st.slider(
-                "Varians derau Gaussian (σ²)", 0.0, 0.09, 0.0025, 0.0001,
-                help="Masukkan varians σ². Generator menghitung σ = √(σ²) secara internal sebagai simpangan baku untuk rng.normal(). Peta varians teoritis sebelum clipping menggunakan nilai σ² ini."
+            params["sigmas"] = [float(st.number_input(
+                "Simpangan baku derau Gaussian (σ)", min_value=0.0, max_value=0.30,
+                value=0.05, step=0.01, format="%.3f",
+                help="Masukkan standar deviasi Gaussian (σ), bukan varians. Batas input 0–0,30 mengikuti rentang eksperimen GUI sebelumnya."
             ))]
 
     if noise in ("salt_pepper", "mixed"):
@@ -238,14 +241,14 @@ def noise_controls(noise_label: str, mode: str) -> dict:
                 st.text_input("Daftar densitas piksel impuls (p)", "0.05, 0.10, 0.20, 0.30"),
                 "Densitas impuls",
             )
+            if any(value > 0.50 for value in params["densities"]):
+                raise ValueError("Densitas impuls (p) harus berada pada rentang 0 sampai 0,50.")
         else:
-            params["densities"] = [float(st.slider(
-                "Densitas piksel impuls (p)", 0.0, 0.50, 0.10, 0.01,
-                help="Proporsi total piksel yang diganti menjadi hitam atau putih; masing-masing jenis impuls memiliki peluang p/2."
+            params["densities"] = [float(st.number_input(
+                "Densitas piksel impuls (p)", min_value=0.0, max_value=0.50,
+                value=0.10, step=0.01, format="%.3f",
+                help="Proporsi total piksel yang diganti menjadi hitam atau putih. Batas input 0–0,50 mengikuti rentang eksperimen GUI sebelumnya."
             ))]
-
-    if any(value > 1 for value in params["densities"]):
-        raise ValueError("Densitas impuls harus berada pada rentang 0 sampai 1.")
     return params
 
 
@@ -424,8 +427,8 @@ def render_result(run_dir: Path) -> None:
         st.caption(
             "Seluruh diagram di atas dihitung dari metrics_raw.csv pada eksperimen ini. "
             "Setiap titik/sel berasal dari kondisi dan pengulangan yang benar-benar dijalankan. "
-            "Untuk mixed noise, jika varians Gaussian (σ²) dan densitas sama-sama bervariasi, "
-            "diagram berupa heatmap varians × densitas. SNR mengikuti Eq. (16), berbeda dari PSNR."
+            "Untuk mixed noise, jika sigma dan densitas sama-sama bervariasi, diagram berupa "
+            "heatmap sigma × densitas. SNR mengikuti Eq. (16), berbeda dari PSNR."
         )
     else:
         st.info("Diagram metrik aktual belum dibuat. Aktifkan pembuatan diagram saat menjalankan eksperimen.")
@@ -650,11 +653,11 @@ def main() -> None:
         conditions_count = 1
         noise = NOISE_LABELS[noise_label]
         if noise == "gaussian":
-            conditions_count = len(noise_params["gaussian_variances"])
+            conditions_count = len(noise_params["sigmas"])
         elif noise == "salt_pepper":
             conditions_count = len(noise_params["densities"])
         elif noise == "mixed":
-            conditions_count = len(noise_params["gaussian_variances"]) * len(noise_params["densities"])
+            conditions_count = len(noise_params["sigmas"]) * len(noise_params["densities"])
         total_runs = (len(uploads or []) * conditions_count * len(window_sizes)
                       * int(repeats) * len(selected_filters))
         c1, c2, c3, c4 = st.columns(4)
@@ -704,7 +707,7 @@ def main() -> None:
                 filters=selected_filters,
                 window_sizes=[int(x) for x in window_sizes],
                 repeats=int(repeats),
-                gaussian_variances=noise_params["gaussian_variances"],
+                sigmas=noise_params["sigmas"],
                 densities=noise_params["densities"],
                 alpha=float(alpha),
                 threshold=float(threshold),
